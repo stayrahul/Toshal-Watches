@@ -1,0 +1,269 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'rahul7926963@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidSpecs(specs) {
+      return specs is map
+        && specs.keys().hasAll(['diameterMm', 'waterResistance', 'glassType', 'warrantyPeriod'])
+        && specs.keys().hasOnly(['diameterMm', 'waterResistance', 'glassType', 'warrantyPeriod'])
+        && specs.diameterMm is string && specs.diameterMm.size() >= 1 && specs.diameterMm.size() <= 40
+        && specs.waterResistance is string && specs.waterResistance.size() >= 1 && specs.waterResistance.size() <= 60
+        && specs.glassType is string && specs.glassType.size() >= 1 && specs.glassType.size() <= 80
+        && specs.warrantyPeriod is string && specs.warrantyPeriod.size() >= 1 && specs.warrantyPeriod.size() <= 80;
+    }
+
+    function isValidProductBase(data) {
+      return data.keys().hasAll([
+          'title', 'slug', 'sku', 'category', 'brand', 'priceNpr',
+          'stockQuantity', 'isFeatured', 'isLuxury', 'movement',
+          'material', 'gender', 'description', 'specs', 'images',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'slug', 'sku', 'category', 'brand', 'priceNpr',
+          'discountedPriceNpr', 'stockQuantity', 'isFeatured', 'isLuxury',
+          'movement', 'material', 'gender', 'description', 'specs', 'images',
+          'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 120 && data.slug.matches('^[a-z0-9-]+$')
+        && data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 40 && data.sku.matches('^[A-Z0-9-]+$')
+        && data.category in ['hand-watch', 'wall-clock', 'luxury']
+        && data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 60
+        && data.priceNpr is number && data.priceNpr >= 0 && data.priceNpr <= 50000000
+        && (!('discountedPriceNpr' in data) || data.discountedPriceNpr == null || (data.discountedPriceNpr is number && data.discountedPriceNpr >= 0 && data.discountedPriceNpr <= data.priceNpr))
+        && data.stockQuantity is number && data.stockQuantity >= 0 && data.stockQuantity <= 10000
+        && data.isFeatured is bool
+        && data.isLuxury is bool
+        && data.movement in ['Automatic', 'Quartz', 'Mechanical', 'Silent Sweep']
+        && data.material in ['Leather', 'Stainless Steel', 'Silicone', 'Wood', 'Metal']
+        && data.gender in ['Men', 'Women', 'Unisex', 'Home/Office']
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 2000
+        && isValidSpecs(data.specs)
+        && data.images is list && data.images.size() >= 1 && data.images.size() <= 6
+        && data.images[0] is string && data.images[0].size() >= 1 && data.images[0].size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProductCreate(data) {
+      return isValidProductBase(data)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidProductUpdate(data) {
+      return isValidProductBase(data)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidOrderBase(data) {
+      return data.keys().hasAll([
+          'orderCode', 'customerName', 'customerPhone', 'deliveryArea',
+          'fullAddress', 'paymentMethod', 'items', 'subtotalNpr',
+          'deliveryFeeNpr', 'depositRequiredNpr', 'totalNpr', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderCode', 'customerName', 'customerPhone', 'deliveryArea',
+          'fullAddress', 'orderNotes', 'paymentMethod', 'paymentReferenceId',
+          'items', 'subtotalNpr', 'deliveryFeeNpr', 'depositRequiredNpr',
+          'totalNpr', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 32 && data.orderCode.matches('^[A-Z0-9-]+$')
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 7 && data.customerPhone.size() <= 24
+        && data.deliveryArea in [
+          'Inside Ring Road Kathmandu',
+          'Lalitpur',
+          'Bhaktapur',
+          'Outside Valley',
+          'In-Store Pickup at Baneshwor'
+        ]
+        && data.fullAddress is string && data.fullAddress.size() >= 3 && data.fullAddress.size() <= 300
+        && (!('orderNotes' in data) || (data.orderNotes is string && data.orderNotes.size() <= 500))
+        && data.paymentMethod in [
+          'COD',
+          'eSewa / Khalti / Fonepay QR',
+          'Luxury 10% Advance Deposit',
+          'In-Store Pickup & Inspection'
+        ]
+        && (!('paymentReferenceId' in data) || (data.paymentReferenceId is string && data.paymentReferenceId.size() <= 120))
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
+        && data.items[0] is map
+        && data.subtotalNpr is number && data.subtotalNpr >= 0 && data.subtotalNpr <= 100000000
+        && data.deliveryFeeNpr is number && data.deliveryFeeNpr >= 0 && data.deliveryFeeNpr <= 50000
+        && data.depositRequiredNpr is number && data.depositRequiredNpr >= 0 && data.depositRequiredNpr <= data.totalNpr
+        && data.totalNpr is number && data.totalNpr >= 0 && data.totalNpr <= 100050000
+        && data.status in ['Pending', 'Confirmed', 'Out for Delivery', 'Delivered', 'Cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderCreate(data) {
+      return isValidOrderBase(data)
+        && data.status == 'Pending'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidOrderUpdate(data) {
+      return isValidOrderBase(data)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAppointmentBase(data) {
+      return data.keys().hasAll([
+          'productId', 'productTitle', 'productSku', 'customerName',
+          'customerPhone', 'preferredDate', 'preferredTime', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'productId', 'productTitle', 'productSku', 'customerName',
+          'customerPhone', 'preferredDate', 'preferredTime', 'notes',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128
+        && data.productTitle is string && data.productTitle.size() >= 2 && data.productTitle.size() <= 160
+        && data.productSku is string && data.productSku.size() >= 2 && data.productSku.size() <= 40
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 7 && data.customerPhone.size() <= 24
+        && data.preferredDate is string && data.preferredDate.size() >= 8 && data.preferredDate.size() <= 20 && data.preferredDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.preferredTime is string && data.preferredTime.size() >= 4 && data.preferredTime.size() <= 20
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && data.status in ['Pending', 'Approved', 'Rescheduled', 'Completed', 'Cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppointmentCreate(data) {
+      return isValidAppointmentBase(data)
+        && data.status == 'Pending'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAppointmentUpdate(data) {
+      return isValidAppointmentBase(data)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll([
+          'announcementText', 'openingHours', 'heroHeadline', 'heroSubheadline',
+          'heroImageUrl', 'codEnabled', 'qrAccountName', 'luxuryThresholdNpr',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'announcementText', 'openingHours', 'heroHeadline', 'heroSubheadline',
+          'heroImageUrl', 'codEnabled', 'qrImageUrl', 'qrAccountName',
+          'luxuryThresholdNpr', 'updatedAt'
+        ])
+        && data.announcementText is string && data.announcementText.size() >= 4 && data.announcementText.size() <= 260
+        && data.openingHours is string && data.openingHours.size() >= 4 && data.openingHours.size() <= 80
+        && data.heroHeadline is string && data.heroHeadline.size() >= 4 && data.heroHeadline.size() <= 160
+        && data.heroSubheadline is string && data.heroSubheadline.size() >= 4 && data.heroSubheadline.size() <= 360
+        && data.heroImageUrl is string && data.heroImageUrl.size() >= 1 && data.heroImageUrl.size() <= 500
+        && data.codEnabled is bool
+        && (!('qrImageUrl' in data) || (data.qrImageUrl is string && data.qrImageUrl.size() <= 500))
+        && data.qrAccountName is string && data.qrAccountName.size() >= 2 && data.qrAccountName.size() <= 120
+        && data.luxuryThresholdNpr is number && data.luxuryThresholdNpr >= 1000 && data.luxuryThresholdNpr <= 10000000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['email', 'role', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['owner', 'admin']
+        && data.createdAt is timestamp;
+    }
+
+    // 1. Public Storefront Catalog (zero PII)
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if resource.data.category in ['hand-watch', 'wall-clock', 'luxury'];
+      allow create: if isAdmin() && isValidId(productId) && isValidProductCreate(incoming());
+      allow update: if isAdmin()
+        && isValidId(productId)
+        && isValidProductUpdate(incoming())
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // 2. Customer Orders (Strict PII Isolation: write-only Pending submit for guests, full admin management)
+    match /orders/{orderId} {
+      allow get: if isAdmin() && isValidId(orderId);
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId) && isValidOrderCreate(incoming());
+      allow update: if isAdmin()
+        && isValidId(orderId)
+        && isValidOrderUpdate(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentReferenceId', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // 3. Baneshwor Showroom Viewing Appointments (Strict PII Isolation)
+    match /appointments/{appointmentId} {
+      allow get: if isAdmin() && isValidId(appointmentId);
+      allow list: if isAdmin();
+      allow create: if isValidId(appointmentId) && isValidAppointmentCreate(incoming());
+      allow update: if isAdmin()
+        && isValidId(appointmentId)
+        && isValidAppointmentUpdate(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'preferredDate', 'preferredTime', 'notes', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(appointmentId);
+    }
+
+    // 4. Storefront Settings (Public read on singleton 'store', Admin write)
+    match /settings/{settingId} {
+      allow get: if settingId == 'store';
+      allow list: if false;
+      allow create, update: if isAdmin() && settingId == 'store' && isValidStoreSettings(incoming());
+      allow delete: if false;
+    }
+
+    // 5. Store Administrators (Non-self-assignable RBAC)
+    match /admins/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming());
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+  }
+}
